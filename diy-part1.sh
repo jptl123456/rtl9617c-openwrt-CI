@@ -49,31 +49,34 @@ pin_fttr_source() {
 
   local d="" dir=""
   for d in feeds/*/openwrt-fttr; do
-    if [ -d "$d/.git" ]; then dir="$d"; break; fi
+    # 子模块的 .git 是文件（gitlink 指针），只能用 -e 判断
+    if [ -e "$d/.git" ]; then dir="$d"; break; fi
   done
   if [ -z "$dir" ]; then
-    echo "::warning::未找到 openwrt-fttr 子模块目录，跳过 FTTR 源码替换"
-    return 0
+    echo "::error::未找到 openwrt-fttr 子模块目录（feeds/*/openwrt-fttr），无法替换 FTTR 源码"
+    exit 1
   fi
 
-  local before after
+  local before after subject
   before="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
   if ! git -C "$dir" fetch --depth 50 origin "$FTTR_GIT_REF" >/dev/null 2>&1; then
     # 不支持按提交号 fetch 时，退回拉 main 再 checkout
     if ! git -C "$dir" fetch --depth 200 origin main >/dev/null 2>&1; then
-      echo "::warning::FTTR 拉取 $FTTR_GIT_REF 失败，保持 $before"
-      return 0
+      echo "::error::FTTR 拉取 $FTTR_GIT_REF 失败（当前 $before），停止构建"
+      exit 1
     fi
   fi
 
-  if git -C "$dir" -c advice.detachedHead=false checkout -q -f "$FTTR_GIT_REF"; then
-    after="$(git -C "$dir" rev-parse --short HEAD)"
-    echo "✅ FTTR 源码 $before -> $after ($FTTR_GIT_REF)"
-  else
-    echo "::warning::FTTR 切换到 $FTTR_GIT_REF 失败，保持 $before"
-    git -C "$dir" checkout -q -f "$before" 2>/dev/null || true
+  if ! git -C "$dir" -c advice.detachedHead=false checkout -q -f "$FTTR_GIT_REF"; then
+    echo "::error::FTTR 切换到 $FTTR_GIT_REF 失败（当前 $before），停止构建"
+    exit 1
   fi
+
+  after="$(git -C "$dir" rev-parse --short HEAD)"
+  subject="$(git -C "$dir" log -1 --pretty=%s)"
+  echo "✅ FTTR 源码 $before -> $after"
+  echo "   HEAD: $after  $subject"
 }
 pin_fttr_source
 
