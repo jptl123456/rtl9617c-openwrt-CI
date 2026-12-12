@@ -34,6 +34,49 @@ clone() {
 # Argon 主题沿用上游 kenzok8 feed 的 luci-theme-argon（自带 po/zh_Hans）。
 # 其中文翻译包由 CONFIG_LUCI_LANG_zh_Hans=y 统一带出，无需换源。
 
+# ================================================================
+# FTTR 源码替换（与 plugins 选择无关，始终执行）
+#   feeds/rtl9617c/openwrt-fttr 子模块在 crysister/rtl9617c-packages 里
+#   pin 在 dd23aea（2026-12-08）。这里把它切到上游 main 的指定提交：
+#   带上 PPE/bridge offload 初始化修复、OMCI reconcile、管理代理修复，
+#   以及 reboot ONU 命令。TYFZA1 的 FPGA 驱动与 fpga.rs 本身未变动。
+#   改目标：workflow 里设 FTTR_GIT_REF=<提交号或分支>；设为空则跳过。
+# ================================================================
+FTTR_GIT_REF="${FTTR_GIT_REF:-154d86efe269082019ae9cbe2f5ad3313e4182b5}"
+
+pin_fttr_source() {
+  [ -n "${FTTR_GIT_REF:-}" ] || { echo "FTTR 源码替换已跳过（FTTR_GIT_REF 为空）"; return 0; }
+
+  local d="" dir=""
+  for d in feeds/*/openwrt-fttr; do
+    if [ -d "$d/.git" ]; then dir="$d"; break; fi
+  done
+  if [ -z "$dir" ]; then
+    echo "::warning::未找到 openwrt-fttr 子模块目录，跳过 FTTR 源码替换"
+    return 0
+  fi
+
+  local before after
+  before="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+
+  if ! git -C "$dir" fetch --depth 50 origin "$FTTR_GIT_REF" >/dev/null 2>&1; then
+    # 不支持按提交号 fetch 时，退回拉 main 再 checkout
+    if ! git -C "$dir" fetch --depth 200 origin main >/dev/null 2>&1; then
+      echo "::warning::FTTR 拉取 $FTTR_GIT_REF 失败，保持 $before"
+      return 0
+    fi
+  fi
+
+  if git -C "$dir" -c advice.detachedHead=false checkout -q -f "$FTTR_GIT_REF"; then
+    after="$(git -C "$dir" rev-parse --short HEAD)"
+    echo "✅ FTTR 源码 $before -> $after ($FTTR_GIT_REF)"
+  else
+    echo "::warning::FTTR 切换到 $FTTR_GIT_REF 失败，保持 $before"
+    git -C "$dir" checkout -q -f "$before" 2>/dev/null || true
+  fi
+}
+pin_fttr_source
+
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
   echo "未启用可选插件"
   exit 0
